@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="A 3D space-time cube of how messages have travelled, from relay riders and beacon fires to undersea fibre, for the Quest headset."
+    />
+    <meta name="robots" content="noindex" />
+    <title>The world tipping flat, in the headset</title>
+    <link rel="icon" href="data:," />
+    <style>
+      @font-face {
+        font-family: Inter;
+        font-weight: 400;
+        src: url(vendor/inter-latin-400-normal.woff2) format('woff2');
+      }
+      @font-face {
+        font-family: Inter;
+        font-weight: 500;
+        src: url(vendor/inter-latin-500-normal.woff2) format('woff2');
+      }
+      @font-face {
+        font-family: 'Cormorant Garamond';
+        font-weight: 600;
+        src: url(vendor/cormorant-garamond-latin-600-normal.woff2) format('woff2');
+      }
+      :root {
+        color-scheme: dark;
+        --bg: #0a0f1e;
+        --ink: #ece6da;
+        --dim: #9aa3b8;
+        --accent: #f2c879;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          18px/1.5 Inter,
+          system-ui,
+          sans-serif;
+      }
+      #stage {
+        position: fixed;
+        inset: 0;
+      }
+      #stage canvas {
+        display: block;
+      }
+      main {
+        position: relative;
+        min-height: 100%;
+        max-width: 620px;
+        padding: 40px 32px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 20px;
+        pointer-events: none;
+      }
+      main > * {
+        pointer-events: auto;
+      }
+      h1 {
+        font:
+          600 clamp(36px, 6vw, 56px)/1.05 'Cormorant Garamond',
+          Georgia,
+          serif;
+        margin: 0;
+        text-wrap: balance;
+      }
+      p {
+        margin: 0;
+        color: var(--dim);
+        max-width: 46ch;
+      }
+      .go {
+        display: flex;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+      button {
+        font:
+          500 22px Inter,
+          system-ui,
+          sans-serif;
+        min-height: 76px;
+        min-width: 190px;
+        padding: 0 32px;
+        border-radius: 38px;
+        border: 1px solid var(--accent);
+        background: rgba(10, 15, 30, 0.85);
+        color: var(--accent);
+        cursor: pointer;
+      }
+      #vr {
+        background: var(--accent);
+        color: #0a0f1e;
+      }
+      button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      button:focus-visible {
+        outline: 3px solid var(--ink);
+        outline-offset: 3px;
+      }
+      #msg {
+        color: var(--ink);
+        font-size: 16px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      #ver {
+        font-size: 14px;
+      }
+      details {
+        background: rgba(10, 15, 30, 0.88);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 14px;
+        padding: 0 20px;
+        font-size: 16px;
+      }
+      summary {
+        min-height: 52px;
+        display: flex;
+        align-items: center;
+        cursor: pointer;
+        color: var(--accent);
+        font-weight: 500;
+      }
+      summary:focus-visible,
+      a:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      details p,
+      details li {
+        color: var(--dim);
+        margin: 0 0 12px;
+        max-width: none;
+      }
+      details b {
+        color: var(--ink);
+        font-weight: 500;
+      }
+      details ul {
+        margin: 0;
+        padding: 0 0 8px;
+        list-style: none;
+      }
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage" aria-hidden="true"></div>
+    <main>
+      <h1>The world tipping flat</h1>
+      <p>VR puts you inside the map. Passthrough sets a small model of it in your own room.</p>
+      <div class="go"><button id="vr" disabled>VR</button><button id="ar" disabled>Passthrough</button></div>
+      <p id="msg" role="status">Loading…</p>
+      <p id="ver"></p>
+      <details>
+        <summary>About the data</summary>
+        <p>
+          <span id="tally"></span> A source usually covers only some of a route's figures, and many of the
+          sources are encyclopedia pages. The rest are reasoned estimates, best read to the nearest power of
+          ten.
+        </p>
+        <p>
+          Costs are the roughest part. They are given in hours of an ordinary worker's wages, but there is no
+          common wage basis across the eras yet, so treat the colours as a sketch.
+        </p>
+        <p>
+          These routes cannot stand for every people's ways of sending word. Songlines and message sticks in
+          Aboriginal Australia, Aztec runners and Korean beacons are among those missing.
+        </p>
+        <ul id="routes"></ul>
+        <p>
+          Coastlines: <a href="https://www.naturalearthdata.com/">Natural Earth</a>, public domain. Drawn with
+          <a href="https://threejs.org/">three.js</a>.
+        </p>
+        <p>
+          <a href="https://github.com/otto-hued/laughing-octo-luna69">Source code</a>, under the GNU AGPL v3.
+        </p>
+      </details>
+    </main>
+    <script>
+      // A fresh query string on every visit, so the headset never runs a stale copy of the code.
+      import('./app.js?v=' + Date.now()).catch(function (e) {
+        document.getElementById('msg').textContent = 'Could not load the page code: ' + e.message;
+      });
+    </script>
+  </body>
+</html>
