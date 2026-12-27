@@ -32,7 +32,7 @@ const {
 
 const { labelShader, lineShader, packetShader, solidShader } = await import('./shaders.js' + Q);
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 export const NEEDS_SHELL = 1;
 
 const ROUTE_COUNT = routes.length;
@@ -42,6 +42,8 @@ const MAX_PACKETS = 24; // more packets than this in flight shows as a solid bea
 const SCALE_INSIDE = 0.0038; // VR, about six metres wide
 const SCALE_OVERVIEW = 0.0018; // VR, stepped back
 const SCALE_TABLETOP = 0.5 / ((EAST - WEST) * UNIT); // passthrough, half a metre wide
+
+const PANEL_DISTANCE = 0.92; // metres, where a panel at its normal size sits
 
 const vec = (x, y, z) => new THREE.Vector3(x, y, z);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -67,6 +69,7 @@ export async function create(shell, saved) {
       ride: false,
       inside: true,
       dim: false,
+      flow: false, // the map stays put and time slides through it, instead of the map moving through time
       placed: false,
       panel: true,
       notes: false,
@@ -344,7 +347,7 @@ export async function create(shell, saved) {
       coastPositions.push(toX(l[i - 2]), 0.2, toZ(l[i - 1]), toX(l[i]), 0.2, toZ(l[i + 1]));
   });
   attr(coastGeometry, 'position', coastPositions, 3);
-  add(
+  const floorCoast = add(
     new THREE.LineSegments(
       coastGeometry,
       new THREE.LineBasicMaterial({ color: '#7d8cb5', transparent: true, opacity: 0.3, depthWrite: false }),
@@ -677,7 +680,7 @@ export async function create(shell, saved) {
   const setYear = v => {
     state.year = clamp(v, 0, 1000);
   };
-  const main = own(new Panel(1024, 860, 0.62)),
+  const main = own(new Panel(1024, 966, 0.62)),
     status = own(new Panel(1024, 170, 0.62)),
     notes = own(new Panel(860, 1120, 0.5)),
     hint = own(new Panel(900, 150, 0.42));
@@ -692,6 +695,46 @@ export async function create(shell, saved) {
   status.g.position.set(0, (main.h + status.h) / 2 + 0.004, 0);
   main.g.add(status.g);
   [main, notes, hint].forEach(p => extras.add(p.g));
+  // The two panels a person can move and resize. Each is a group of parts that travel together: the panel
+  // itself, whatever is attached to it, and a handle strip along the bottom. `mine` marks one the person has
+  // put somewhere, which then stays there until it is out of sight and called back.
+  const windows = [
+    [main, [main, status]],
+    [notes, [notes]],
+  ].map(([p, parts]) => {
+    const handle = own(new Panel(p.W, 84, p.w));
+    handle.g.position.set(0, -(p.h + handle.h) / 2 - 0.004, 0);
+    p.g.add(handle.g);
+    handle.buttons = [
+      { x: 0, y: 0, w: p.W - 230, h: 84, hold: 'move' },
+      { x: p.W - 220, y: 0, w: 220, h: 84, hold: 'size' },
+    ];
+    return { g: p.g, handle, parts: [...parts, handle], mine: false };
+  });
+  const [mainWindow, notesWindow] = windows;
+  const paintHandle = ({ handle }) => {
+    const x = handle.clear(),
+      W = handle.W;
+    x.fillStyle = '#f2c879';
+    x.beginPath();
+    x.roundRect((W - 230) / 2 - 110, 14, 220, 10, 5);
+    x.fill();
+    text(x, 'Grip, or hold trigger here, to move', (W - 230) / 2, 62, 28, '#ece6da', 'center');
+    x.fillStyle = 'rgba(255,255,255,.2)';
+    x.fillRect(W - 225, 16, 2, 52);
+    text(x, 'Resize', W - 195, 52, 28, '#ece6da');
+    x.strokeStyle = '#f2c879';
+    x.lineWidth = 5;
+    x.beginPath();
+    x.moveTo(W - 62, 60);
+    x.lineTo(W - 32, 60);
+    x.lineTo(W - 32, 30);
+    x.moveTo(W - 34, 58);
+    x.lineTo(W - 70, 22);
+    x.stroke();
+    handle.done();
+  };
+  windows.forEach(paintHandle);
   const SLIDER_X = 60,
     SLIDER_WIDTH = 904,
     bar = {
@@ -747,11 +790,16 @@ export async function create(shell, saved) {
     main.buttons = [
       bar,
       ...row(136, 90, [
+        { label: 'Slider moves', size: 30, f: 0.9, plain: 1 },
+        { label: 'The map', accent: !state.flow, fn: () => setFlow(false) },
+        { label: 'Time', accent: state.flow, fn: () => setFlow(true) },
+      ]),
+      ...row(242, 90, [
         { label: '−', size: 52, fn: () => (state.rate = Math.max(0, state.rate - 1)) },
         { label: TIME_SCALES[state.rate][1], sub: 'Time scale', f: 4.2, flat: 1 },
         { label: '+', size: 52, fn: () => (state.rate = Math.min(13, state.rate + 1)) },
       ]),
-      ...row(242, 90, [
+      ...row(348, 90, [
         { label: state.playing ? 'Pause' : 'Play', fn: () => (state.playing = !state.playing) },
         {
           label: 'Send again',
@@ -764,13 +812,13 @@ export async function create(shell, saved) {
           label: 'How to read',
           fn: () => {
             state.selected = -1;
-            state.notes = true;
+            openNotes();
             fade();
           },
         },
       ]),
       ...row(
-        348,
+        454,
         90,
         ar
           ? [
@@ -804,7 +852,7 @@ export async function create(shell, saved) {
               },
             ],
       ),
-      ...row(454, 90, [
+      ...row(560, 90, [
         { label: shell.reloading ? 'Loading…' : 'Reload world', accent: 1, fn: () => shell.reload() },
         { label: 'Leave', fn: () => shell.leave() },
       ]),
@@ -813,25 +861,27 @@ export async function create(shell, saved) {
     const g = x.createLinearGradient(290, 0, 450, 0);
     ['#6f7f9e', '#b8b3a0', '#e8b54a', '#ffd64a'].forEach((c, i) => g.addColorStop(i / 3, c));
     x.fillStyle = g;
-    x.fillRect(290, 574, 160, 16);
+    x.fillRect(290, 680, 160, 16);
     x.fillStyle = CLOSED;
-    x.fillRect(790, 574, 24, 16);
-    text(x, 'Cost of one message', 30, 592, 24, '#9aa3b8');
-    text(x, 'anyone to only the rich', 466, 592, 24, '#9aa3b8');
-    text(x, 'closed', 826, 592, 24, '#9aa3b8');
+    x.fillRect(790, 680, 24, 16);
+    text(x, 'Cost of one message', 30, 698, 24, '#9aa3b8');
+    text(x, 'anyone to only the rich', 466, 698, 24, '#9aa3b8');
+    text(x, 'closed', 826, 698, 24, '#9aa3b8');
     const help = ar
       ? [
           'Point at a path and pull the trigger for its numbers.',
           'Grip to pick the map up, turn or tip it. Both grips to resize.',
-          'Right stick up and down: time. A or X: hide or show this panel.',
+          'Pointing at a panel, the grips move and resize the panel instead.',
+          'Right stick up and down: time. A or X: hide a panel, or bring it back.',
         ]
       : [
           'Point at a path and pull the trigger for its numbers.',
           'Left stick: move. Right stick: time, and turn. Grip: drag the world.',
-          'Both grips: resize. A or X: hide or show this panel.',
+          'Both grips: resize. Pointing at a panel, the grips work on it instead.',
+          'A or X: hide this panel, or bring back a lost one.',
         ];
-    help.forEach((t, i) => text(x, t, 30, 642 + i * 34, 26, '#ece6da'));
-    let y = 762;
+    help.forEach((t, i) => text(x, t, 30, 740 + i * 33, 26, '#ece6da'));
+    let y = 878;
     if (shell.note) {
       text(x, shell.note, 30, y, 26, '#f2c879');
       y += 34;
@@ -842,7 +892,7 @@ export async function create(shell, saved) {
       wrap(x, `${e.text}${e.n > 1 ? ` (${e.n} times)` : ''}`, 960, 24)
         .slice(0, 2)
         .forEach(l => {
-          if (y < 850) {
+          if (y < 956) {
             text(x, l, 30, y, 24, '#ff8f73');
             y += 30;
           }
@@ -921,7 +971,7 @@ export async function create(shell, saved) {
         '#ece6da',
       );
       par(
-        'History rises upward, stretched so recent centuries get room. A copy of the map, the glass, slides up through time. What comes after it fades almost away and what is just before it shines brightest.',
+        `History rises upward, stretched so recent centuries get room. ${state.flow ? 'The map stays still and time slides through it as you move the slider.' : 'A copy of the map, the glass, slides up through time.'} What comes after it fades almost away and what is just before it shines brightest.`,
         28,
         '#ece6da',
       );
@@ -1010,6 +1060,7 @@ export async function create(shell, saved) {
     feet.visible = mode === 'vr';
     dim.visible = mode === 'ar' && state.dim;
     rays.forEach(r => (r.g.visible = xr));
+    floor.visible = floorCoast.visible = !state.flow || pl; // one map only when it is the fixed one
     floor.material.opacity = mode === 'ar' ? 0.88 : 0.7;
     uniforms.boost.value = mode === 'ar' ? 1.5 : 1;
   };
@@ -1036,15 +1087,75 @@ export async function create(shell, saved) {
     g.position.set(x, y, z).applyQuaternion(yaw).add(head);
     g.lookAt(head);
   };
-  const showPanel = () => {
+  // back to the usual spot in front of the person, at the usual size
+  const reseat = w => {
     readHead();
-    seat(main.g, -0.46, -0.3, -0.74);
-    seat(notes.g, 0.46, -0.12, -0.76);
+    if (w === mainWindow) seat(w.g, -0.46, -0.3, -0.74);
+    else seat(w.g, 0.46, -0.12, -0.76);
+    w.g.scale.setScalar(1);
+    w.mine = false;
+    sharpen(w);
+  };
+  // out of sight: off to the side, behind, far away, or seen from its blank back
+  const lost = w => {
+    readHead();
+    t1.copy(w.g.position).sub(head);
+    const far = t1.length();
+    t1.normalize();
+    return (
+      far > 5 ||
+      t1.dot(t2.set(0, 0, -1).applyQuaternion(headTurn)) < 0.64 ||
+      t1.dot(t2.set(0, 0, 1).applyQuaternion(w.g.quaternion)) > -0.2
+    );
+  };
+  const recall = w => {
+    if (!w.mine || lost(w)) reseat(w);
+  };
+  const showPanel = () => {
+    windows.forEach(recall);
     state.panel = true;
     sync();
   };
+  const openNotes = () => {
+    if (!state.notes) recall(notesWindow);
+    state.notes = true;
+  };
+  // redraw the text with as many pixels as the panel's apparent size needs, so it is never blurred or shimmering
+  const apparent = w => (w.g.scale.x * PANEL_DISTANCE) / Math.max(0.2, w.g.position.distanceTo(head));
+  const sharpen = w => {
+    const k = clamp(Math.round(apparent(w) * 4) / 4, 0.5, 2);
+    if (!w.parts.filter(p => p.setDensity(k)).length) return;
+    paintHandle(w);
+    if (w === mainWindow) {
+      statusKey = '';
+      paintStatus();
+    }
+    refresh();
+  };
+  // Time moves through a fixed map by sliding the whole cube along its own upright as the glass climbs it.
+  // `lift` is what is left of the glide when switching between the two, in scene units.
+  let lift = 0;
+  const carried = () => state.flow || (mode === 'vr' && state.inside && state.ride);
+  const slide = units => {
+    world.position.add(t1.set(0, units * world.scale.x, 0).applyQuaternion(world.quaternion));
+    if (grab) grab.wp.add(t1.set(0, units * grab.ws, 0).applyQuaternion(grab.wq));
+  };
+  // where the glass stands when it is the fixed map: at the top of the cube's own space, so that history hangs
+  // below it and rises through it, but in VR no higher than a table
+  const fixedHeight = s => (state.inside && state.ride ? 0.95 : Math.min(0.95, 0.03 + TOP * s));
+  const setFlow = on => {
+    if (state.flow === on) return;
+    const was = carried();
+    state.flow = on;
+    if (mode === 'ar') lift += on ? TOP - glass : glass - TOP;
+    else if (was !== carried()) {
+      const s = world.scale.x;
+      lift = ((on ? fixedHeight(s) - glass * s : 0.03) - world.position.y) / s;
+    }
+  };
   const stand = () => {
     readHead();
+    lift = 0;
     world.quaternion.copy(yaw);
     const s = state.inside ? SCALE_INSIDE : SCALE_OVERVIEW;
     world.scale.setScalar(s);
@@ -1054,7 +1165,7 @@ export async function create(shell, saved) {
       ? t1.set(-toX(0) * s, 0, state.ride ? -toZ(-28) * s : -toZ(SOUTH) * s - 0.7)
       : t1.set((-(toX(WEST) + toX(EAST)) / 2) * s, 0, -toZ(SOUTH) * s - 2.4);
     o.applyQuaternion(yaw);
-    world.position.set(head.x + o.x, state.inside && state.ride ? 0.95 - glass * s : 0.03, head.z + o.z);
+    world.position.set(head.x + o.x, carried() ? fixedHeight(s) - glass * s : 0.03, head.z + o.z);
   };
   const level = () => {
     t1.set(0, 0, 1).applyQuaternion(world.quaternion);
@@ -1072,6 +1183,8 @@ export async function create(shell, saved) {
   };
   const startPlacing = () => {
     state.placed = false;
+    lift = 0;
+    hold = null;
     reach = 0.8;
     world.scale.setScalar(SCALE_TABLETOP);
     sync();
@@ -1133,11 +1246,12 @@ export async function create(shell, saved) {
     drag = [null, null],
     grip = [false, false],
     btn = [{}, {}];
-  let grab = null;
+  let grab = null,
+    hold = null; // the panel being moved or resized, and the hands doing it
   const im = new THREE.Matrix4(),
     lo = vec(),
     ld = vec();
-  const panels = () => [notes, main].filter(p => p.g.visible);
+  const openWindows = () => windows.filter(w => w.g.visible);
   // nearest path to the ray by angle, so thin lines are easy to hit
   const pick = () => {
     im.copy(world.matrixWorld).invert();
@@ -1188,15 +1302,16 @@ export async function create(shell, saved) {
     ray.ray.origin.copy(v.g.position);
     ray.ray.direction.set(0, 0, -1).applyQuaternion(v.g.quaternion);
     let d = 0;
-    for (const p of panels()) {
-      const x = p.hit(ray, !!drag[i] && drag[i].p === p);
-      if (x) {
-        target[i] = { p, ...x };
-        d = x.d;
-        break;
+    for (const w of openWindows())
+      for (const p of w.parts) {
+        if (drag[i] && drag[i].p !== p) continue;
+        const x = p.hit(ray, !!drag[i]);
+        if (x && (!d || x.d < d)) {
+          target[i] = { w, p, ...x };
+          d = x.d;
+        }
       }
-    }
-    if (!d && !drag[i] && !grab && !(mode === 'ar' && !state.placed)) {
+    if (!d && !drag[i] && !grab && !hold && !(mode === 'ar' && !state.placed)) {
       const x = pick();
       if (x) {
         target[i] = x;
@@ -1219,6 +1334,7 @@ export async function create(shell, saved) {
     if (mode === 'ar' && !state.placed) {
       if (!world.visible) return;
       state.placed = true;
+      lift = state.flow ? TOP - glass : 0;
       dropHit();
       buzz(i, 0.7, 30);
       showPanel();
@@ -1229,7 +1345,9 @@ export async function create(shell, saved) {
     if (!t) return;
     buzz(i);
     if (t.p) {
-      if (t.b && t.b.drag) {
+      if (t.b && t.b.hold) take(i, 'trigger', t, t.b.hold);
+      else if (hold) return;
+      else if (t.b && t.b.drag) {
         drag[i] = { p: t.p, b: t.b };
         t.b.drag(t.x);
       } else if (t.b && t.b.fn) {
@@ -1238,16 +1356,124 @@ export async function create(shell, saved) {
       }
     } else {
       state.selected = t.r;
-      state.notes = true;
-      if (!notes.g.position.lengthSq()) showPanel();
+      openNotes();
       fade();
       refresh();
     }
   };
+
+  // ---------- moving and resizing a panel ----------
+  // One hand carries it on the end of the ray, and it keeps turning to face the person. A second hand makes
+  // that a stretch, the same as for the world. The corner of the handle strip resizes with one hand.
+  const handRay = i => {
+    hands[i].getWorldPosition(ray.ray.origin);
+    ray.ray.direction.set(0, 0, -1).applyQuaternion(hands[i].getWorldQuaternion(q1));
+    return ray.ray;
+  };
+  // small enough to read and no smaller, large enough to fill the view and no larger
+  const sizeLimits = (w, now) => {
+    const r = w.g.position.distanceTo(head) / PANEL_DISTANCE;
+    return [Math.min(now, Math.max(0.25, 0.55 * r)), Math.max(now, Math.min(4, 2.5 * r))];
+  };
+  // note where everything is now, so that the next movement carries on from here without a jump
+  const rebase = (kind, d) => {
+    const { w, by } = hold,
+      g = w.g;
+    readHead();
+    hold.scale = g.scale.x;
+    hold.limits = sizeLimits(w, g.scale.x);
+    if (by.length > 1) {
+      hold.kind = 'stretch';
+      const [a, b] = by.map(x => hands[x.i].getWorldPosition(vec()));
+      hold.span = Math.max(0.08, a.distanceTo(b));
+      hold.middle = a.add(b).multiplyScalar(0.5);
+      hold.from = g.position.clone();
+      return;
+    }
+    hold.kind = kind;
+    const r = handRay(by[0].i);
+    hold.d = d || clamp(r.origin.distanceTo(g.position), 0.15, 4);
+    if (kind === 'size') {
+      hold.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+        vec(0, 0, 1).applyQuaternion(g.quaternion),
+        g.position,
+      );
+      hold.radius = Math.max(0.05, r.at(hold.d, vec()).distanceTo(g.position));
+    } else
+      hold.offset = r
+        .at(hold.d, vec())
+        .sub(g.position)
+        .applyQuaternion(g.quaternion.clone().invert())
+        .divideScalar(g.scale.x);
+  };
+  const take = (i, button, t, kind) => {
+    if (hold) {
+      if (hold.by.some(x => x.i === i)) return;
+      hold.by.push({ i, button });
+      rebase();
+    } else {
+      if (grab) return;
+      drag[i] = null;
+      hold = { w: t.w, by: [{ i, button }] };
+      rebase(kind, t.d);
+    }
+    buzz(i, 0.5, 20);
+  };
+  // true if this button was one of those holding a panel
+  const release = (i, button) => {
+    if (!hold || !hold.by.some(x => x.i === i && (!button || x.button === button))) return false;
+    hold.by = hold.by.filter(x => x.i !== i);
+    if (hold.by.length) rebase('move');
+    else {
+      const w = hold.w;
+      hold = null;
+      sharpen(w);
+    }
+    return true;
+  };
+  const moveHold = dt => {
+    const { w, by, kind, limits } = hold,
+      g = w.g;
+    w.mine = true;
+    readHead();
+    if (kind === 'stretch') {
+      const a = hands[by[0].i].getWorldPosition(vec()),
+        b = hands[by[1].i].getWorldPosition(vec());
+      g.scale.setScalar(clamp((hold.scale * a.distanceTo(b)) / hold.span, ...limits));
+      g.position.copy(a.add(b).multiplyScalar(0.5)).sub(hold.middle).add(hold.from);
+    } else {
+      const r = handRay(by[0].i);
+      if (kind === 'size') {
+        if (r.intersectPlane(hold.plane, t1))
+          g.scale.setScalar(clamp((hold.scale * t1.distanceTo(g.position)) / hold.radius, ...limits));
+        return;
+      }
+      r.at(hold.d, t1);
+      g.position.copy(t2.copy(hold.offset).multiplyScalar(g.scale.x).applyQuaternion(g.quaternion).negate());
+      g.position.add(t1);
+    }
+    g.position.y = Math.max(0.1, g.position.y);
+    // turn to the person, except from straight above or below, where there is no right way up
+    if (Math.hypot(g.position.x - head.x, g.position.z - head.z) < 0.12) return;
+    q1.copy(g.quaternion);
+    g.lookAt(head);
+    q1.slerp(g.quaternion, 1 - Math.exp(-dt * 10));
+    g.quaternion.copy(q1);
+  };
+  // the stick pushes a carried panel away or draws it in, growing it with distance so the text looks the same size
+  const pushHold = (y, dt) => {
+    if (hold.kind !== 'move' || !y) return;
+    const g = hold.w.g,
+      was = g.position.distanceTo(head);
+    hold.d = clamp(hold.d * Math.exp(-y * dt * 1.4), 0.3, 4);
+    moveHold(0);
+    g.scale.setScalar(clamp((g.scale.x * g.position.distanceTo(head)) / Math.max(0.05, was), 0.25, 4));
+  };
+
   const regrab = () => {
     const g = hands.filter((h, i) => grip[i] && h.userData.src);
     grab =
-      !g.length || (mode === 'ar' && !state.placed)
+      hold || !g.length || (mode === 'ar' && !state.placed)
         ? null
         : {
             g,
@@ -1312,8 +1538,8 @@ export async function create(shell, saved) {
         y = deadZone(ax[1]),
         b = btn[i],
         down = n => !!(g.buttons[n] && g.buttons[n].pressed);
-      if (down(4) && !b.a) {
-        if (state.panel && main.g.visible) state.panel = false;
+      if (down(4) && !b.a && !hold) {
+        if (state.panel && main.g.visible && !lost(mainWindow)) state.panel = false;
         else showPanel();
         refresh();
       }
@@ -1325,6 +1551,10 @@ export async function create(shell, saved) {
       b.b = down(5);
       if (mode === 'ar' && !state.placed) {
         if (h === pointer()) reach = clamp(reach - y * dt * 1.2, 0.25, 4);
+        return;
+      }
+      if (hold && hold.by.some(x => x.i === i)) {
+        pushHold(y, dt);
         return;
       }
       if (s.handedness === 'left' && mode === 'vr') {
@@ -1364,6 +1594,7 @@ export async function create(shell, saved) {
   const listeners = hands.map((h, i) => ({
     selectstart: () => press(i),
     selectend: () => {
+      release(i, 'trigger');
       if (drag[i]) {
         drag[i] = null;
         refresh();
@@ -1371,16 +1602,18 @@ export async function create(shell, saved) {
     },
     squeezestart: () => {
       grip[i] = true;
-      regrab();
+      const t = target[i];
+      if (hold || (!grab && t && t.w && t.w.g.visible)) take(i, 'grip', t, 'move');
+      else regrab();
     },
     squeezeend: () => {
       grip[i] = false;
-      regrab();
+      if (!release(i, 'grip')) regrab();
     },
     disconnected: () => {
       grip[i] = false;
       drag[i] = null;
-      regrab();
+      if (!release(i)) regrab();
     },
   }));
 
@@ -1409,7 +1642,8 @@ export async function create(shell, saved) {
     setMode(m) {
       mode = m;
       dropHit();
-      grab = null;
+      lift = 0;
+      grab = hold = null;
       grip.fill(false);
       drag.fill(null);
       world.visible = m === 'page';
@@ -1419,6 +1653,7 @@ export async function create(shell, saved) {
         state.placed = false;
         state.panel = true;
         state.pose = null;
+        windows.forEach(w => (w.mine = false));
       }
       refresh();
     },
@@ -1436,9 +1671,14 @@ export async function create(shell, saved) {
           world.position.fromArray(keep.p);
           world.quaternion.fromArray(keep.q);
           world.scale.setScalar(keep.s);
-          [main, notes].forEach((p, i) => {
-            p.g.position.fromArray(keep.ui[i].p);
-            p.g.quaternion.fromArray(keep.ui[i].q);
+          readHead();
+          windows.forEach((w, i) => {
+            const ui = keep.ui[i];
+            w.g.position.fromArray(ui.p);
+            w.g.quaternion.fromArray(ui.q);
+            w.g.scale.setScalar(ui.s || 1); // versions before 0.3.0 had one size
+            w.mine = !!ui.mine;
+            sharpen(w);
           });
           settle = 0;
           world.visible = true;
@@ -1459,6 +1699,13 @@ export async function create(shell, saved) {
       disposables.forEach(o => o.dispose());
     },
     getState() {
+      // finish any glide still under way, since the next version starts with the glass at its year
+      if (mode !== 'page' && !settle) {
+        slide(lift - (carried() ? (TOP * state.year) / 1000 - glass : 0));
+        lift = 0;
+        glass = (TOP * state.year) / 1000;
+        fade();
+      }
       return {
         ...state,
         pose:
@@ -1470,7 +1717,12 @@ export async function create(shell, saved) {
                 p: world.position.toArray(),
                 q: world.quaternion.toArray(),
                 s: world.scale.x,
-                ui: [main, notes].map(p => ({ p: p.g.position.toArray(), q: p.g.quaternion.toArray() })),
+                ui: windows.map(w => ({
+                  p: w.g.position.toArray(),
+                  q: w.g.quaternion.toArray(),
+                  s: w.g.scale.x,
+                  mine: w.mine,
+                })),
               },
       };
     },
@@ -1493,7 +1745,8 @@ export async function create(shell, saved) {
       else {
         if (mode === 'ar' && !state.placed) placing(frame);
         sticks(dt);
-        if (grab) moveGrab();
+        if (hold) moveHold(dt);
+        else if (grab) moveGrab();
       }
       // the glass glides to the chosen year; when riding, the world sinks so the glass stays level with the person
       const want = (TOP * state.year) / 1000,
@@ -1501,13 +1754,18 @@ export async function create(shell, saved) {
       if (gap) {
         const step = Math.abs(gap) < 0.5 ? gap : clamp(gap * Math.min(1, dt * 7), -900 * dt, 900 * dt);
         glass += step;
-        if (mode === 'vr' && state.inside && state.ride) world.position.y -= step * world.scale.x;
+        if (carried() && !settle && mode !== 'page') slide(-step);
         fade();
+      }
+      if (lift) {
+        const step = Math.abs(lift) < 0.5 ? lift : lift * Math.min(1, dt * 5);
+        lift -= step;
+        slide(step);
       }
       race();
       thumb.position.set(
         (SLIDER_X + (SLIDER_WIDTH * state.year) / 1000 - 512) * main.u,
-        (430 - 61) * main.u,
+        (main.H / 2 - 61) * main.u,
         0.003,
       );
       if (mode !== 'page') {
@@ -1523,10 +1781,24 @@ export async function create(shell, saved) {
             x = target[i];
           if (d && x && x.p === d.p) d.b.drag(x.x);
         });
-        panels().forEach(p => {
-          const x = target.find(q => q && q.p === p && q.b && q.b.fn);
-          p.hover(x && x.b);
-        });
+        // of two overlapping panels the nearer is drawn over the other
+        const near = [...windows].sort(
+          (a, b) => b.g.position.distanceTo(head) - a.g.position.distanceTo(head),
+        );
+        near.forEach((w, i) => w.parts.forEach(p => p.setOrder(26 + i * 4)));
+        thumb.renderOrder = main.mesh.renderOrder + 2;
+        openWindows().forEach(w =>
+          w.parts.forEach(p => {
+            if (hold)
+              return p.hover(
+                w === hold.w &&
+                  p === w.handle &&
+                  p.buttons.find(b => (b.hold === 'move') === (hold.kind === 'move')),
+              );
+            const x = target.find(q => q && q.p === p && q.b && (q.b.fn || q.b.hold));
+            p.hover(x && x.b);
+          }),
+        );
         const r = target.find(q => q && q.r !== undefined),
           now = r ? r.r : -1;
         if (now !== hovered) {
@@ -1549,6 +1821,11 @@ export async function create(shell, saved) {
     world,
     main,
     notes,
+    setFlow,
+    windows,
+    get hold() {
+      return hold;
+    },
     tracks,
     target,
     setYear,

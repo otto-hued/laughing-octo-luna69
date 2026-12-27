@@ -48,6 +48,7 @@ export class Panel {
     this.w = width;
     this.u = width / W;
     this.h = H * this.u;
+    this.k = 1;
     this.buttons = [];
     this.c = document.createElement('canvas');
     this.c.width = W;
@@ -79,6 +80,20 @@ export class Panel {
     this.g = new THREE.Group();
     this.g.add(this.mesh, this.hl);
   }
+  // canvas pixels per layout unit; true if that changed, and everything then has to be painted again
+  setDensity(k) {
+    if (this.k === k) return false;
+    this.k = k;
+    this.c.width = Math.round(this.W * k);
+    this.c.height = Math.round(this.H * k);
+    this.x.setTransform(k, 0, 0, k, 0, 0);
+    this.tex.dispose(); // the texture on the graphics chip has a fixed size
+    return true;
+  }
+  setOrder(n) {
+    this.mesh.renderOrder = n;
+    this.hl.renderOrder = n + 1;
+  }
   clear() {
     const x = this.x;
     x.clearRect(0, 0, this.W, this.H);
@@ -92,6 +107,10 @@ export class Panel {
     this.buttons.forEach(b => {
       if (b.drag) return;
       const x = this.x;
+      if (b.plain) {
+        text(x, b.label, b.x, b.y + b.h / 2 + b.size * 0.35, b.size, '#9aa3b8');
+        return;
+      }
       x.beginPath();
       x.roundRect(b.x, b.y, b.w, b.h, b.flat ? 12 : b.h / 2);
       x.fillStyle = b.flat
@@ -119,7 +138,7 @@ export class Panel {
   done() {
     this.tex.needsUpdate = true;
   }
-  // where the ray meets the panel, in canvas pixels; a drag keeps going past the edge
+  // where the ray meets the panel, in layout units, and how many metres away; a drag keeps going past the edge
   hit(ray, loose) {
     this.mesh.updateWorldMatrix(true, false);
     const i = new THREE.Matrix4().copy(this.mesh.matrixWorld).invert(),
@@ -133,7 +152,7 @@ export class Panel {
     return {
       x: X,
       y: Y,
-      d: t,
+      d: t * this.mesh.matrixWorld.getMaxScaleOnAxis(),
       b: this.buttons.find(b => X >= b.x && X <= b.x + b.w && Y >= b.y && Y <= b.y + b.h) || null,
     };
   }

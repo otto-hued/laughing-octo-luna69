@@ -20,6 +20,18 @@ Open <https://otto-hued.github.io/laughing-octo-luna69/> in the Quest Browser to
 | Spark frequency | How often the service left. More than 24 in flight shows as a solid beam |
 | Colour | Cost of one message in hours of an ordinary worker's wages, grey to gold. Red-orange was closed to ordinary people |
 
+## Two ways to move through time
+
+The **Slider moves** switch on the panel sets what the time slider does. **The map** slides a glass copy of the map
+up and down through history. **Time** keeps one map still and slides history through it: the past hangs below the
+map and what is still to come waits faintly above.
+
+## The panels
+
+Point at a panel and hold the grip to carry it; the stick pushes it away or draws it in. Add the other grip to
+resize it. The strip under each panel does the same with the trigger: hold the bar to move, the corner to resize.
+**A** or **X** hides the main panel, and brings back any panel that is out of sight.
+
 ## The data, honestly
 
 Everything is in [`routes.js`](routes.js). Of 29 routes, 20 have at least one figure taken from a source, and
@@ -61,7 +73,7 @@ the panel says why. Only `app.js`, `about.js` and `index.html` need the page its
 
 ## Status
 
-An early version, tested in a WebXR emulator and not yet on a real headset.
+An early version. It runs on a Quest 2, but its frame rate there has not been measured yet.
 
 ## Licence
 
